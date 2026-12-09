@@ -101,7 +101,7 @@ export default function Legal() {
 
               <div>
                 <h3 className="font-semibold mb-1">4. Paiement</h3>
-                <p>Exigible immédiatement à la commande, sécurisé via Stripe.</p>
+                <p>Exigible immédiatement à la commande, sécurisé via Mollie.</p>
               </div>
 
               <div>

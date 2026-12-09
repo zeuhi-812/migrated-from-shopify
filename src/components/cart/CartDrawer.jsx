@@ -10,19 +10,23 @@ export default function CartDrawer({ open, onClose }) {
   const { items, totalItems, totalPrice, updateQuantity, removeItem, sessionId } = useCart();
   const [step, setStep] = useState('cart'); // 'cart' | 'form'
   const [loading, setLoading] = useState(false);
+  const [checkoutError, setCheckoutError] = useState('');
 
-  const handleCheckoutSubmit = async ({ form, appliedPromo, discountedTotal }) => {
+  const handleCheckoutSubmit = async ({ form, appliedPromo, discountedTotal, shippingCost }) => {
     setLoading(true);
+    setCheckoutError('');
     const res = await createCheckout({
       sessionId,
       successUrl: `${window.location.origin}/commande-confirmee`,
-      cancelUrl: `${window.location.origin}/panier`,
       customerInfo: form,
       promoCode: appliedPromo?.code || null,
       discountedTotal,
+      shippingCost,
     });
     if (res.data?.url) {
       window.location.href = res.data.url;
+    } else {
+      setCheckoutError(res.data?.error || 'Impossible de créer le paiement, réessaie.');
     }
     setLoading(false);
   };
@@ -53,6 +57,7 @@ export default function CartDrawer({ open, onClose }) {
             onBack={() => setStep('cart')}
             onSubmit={handleCheckoutSubmit}
             loading={loading}
+            error={checkoutError}
           />
         ) : items.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-4 text-muted-foreground">

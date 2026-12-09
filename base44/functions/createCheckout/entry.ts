@@ -1,114 +1,83 @@
-import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
-import Stripe from 'npm:stripe@14.21.0';
+import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
+import { secrets } from 'base44:runtime';
 
-Deno.serve(async (req) => {
+const DEFAULT_SHIPPING = 5.86;
+
+export default async function (req) {
   try {
     const base44 = createClientFromRequest(req);
-    const { sessionId, successUrl, cancelUrl, customerInfo, promoCode, discountedTotal, shippingCost } = await req.json();
+    const payload = await req.json().catch(() => ({}));
+    const { sessionId, successUrl, customerInfo, promoCode, discountedTotal, shippingCost } = payload;
 
     if (!sessionId) {
       return Response.json({ error: 'sessionId requis' }, { status: 400 });
     }
 
-    const stripe = new Stripe(Deno.env.get('STRIPE_SECRET_KEY'), {
-      apiVersion: '2023-10-16',
-    });
+    const mollieKey = secrets.get('MOLLIE_API_KEY');
+    if (!mollieKey) {
+      return Response.json({ error: 'Clé API Mollie manquante' }, { status: 500 });
+    }
 
-    // Fetch cart items for this session
     const items = await base44.asServiceRole.entities.CartItem.filter({ sessionId });
-
     if (!items || items.length === 0) {
       return Response.json({ error: 'Panier vide' }, { status: 400 });
     }
 
-    // Product total HT (prix produits sans livraison ni TVA)
-    const productTotalHT = items.reduce((sum, i) => sum + (i.price || 0) * (i.quantity || 1), 0);
-
-    // Determine discount ratio if promo applied
-    const discountRatio = discountedTotal && productTotalHT > 0
-      ? discountedTotal / productTotalHT
+    const productTotal = items.reduce((sum, i) => sum + (i.price || 0) * (i.quantity || 1), 0);
+    const ratio = discountedTotal && productTotal > 0
+      ? Math.min(discountedTotal / productTotal, 1)
       : 1;
+    const shipping = Number(shippingCost) >= 0 ? Number(shippingCost) : DEFAULT_SHIPPING;
+    const total = Math.max(Math.round((productTotal * ratio + shipping) * 100) / 100, 0.01);
 
-    // Build Stripe line items (produits — HT, la TVA sera ajoutée)
-    const lineItems = items.map(item => ({
-      price_data: {
-        currency: 'eur',
-        product_data: {
-          name: item.title + (item.variantTitle && item.variantTitle !== 'Default Title' ? ` - ${item.variantTitle}` : ''),
-          images: item.imageUrl ? [item.imageUrl] : [],
-          metadata: {
-            productId: item.productId,
-            gelatoVariantId: item.gelatoVariantId || '',
-            cartItemId: item.id,
-          },
-        },
-        unit_amount: Math.round((item.price || 0) * discountRatio * 100),
-      },
-      quantity: item.quantity || 1,
-    }));
+    const appUrl = (req.headers.get('X-Base44-App-Url') || 'https://migrated-from-shopify-3564517e.base44.app').replace(/\/$/, '');
 
-    // Livraison (frais réels Gelato ou grille manuelle)
-    const shippingAmount = 5.86; // 5.86 € de frais de port fixes;
-    if (shippingAmount > 0) {
-      lineItems.push({
-        price_data: {
-          currency: 'eur',
-          product_data: {
-            name: 'Frais de livraison',
-            images: [],
-          },
-          unit_amount: Math.round(shippingAmount * 100),
-        },
-        quantity: 1,
-      });
-    }
-
-    // Build customer pre-fill if info provided
-    const customerEmail = customerInfo?.email || undefined;
-
-    const sessionParams = {
-      payment_method_types: ['card'],
-      line_items: lineItems,
-      mode: 'payment',
-      success_url: successUrl || `${Deno.env.get('STORE_URL') || 'https://example.com'}/commande-confirmee?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: cancelUrl || `${Deno.env.get('STORE_URL') || 'https://example.com'}/panier`,
+    const paymentPayload = {
+      amount: { currency: 'EUR', value: total.toFixed(2) },
+      description: `Commande Pancartiviste (${items.length} article${items.length > 1 ? 's' : ''})`,
+      redirectUrl: successUrl || `${appUrl}/commande-confirmee`,
+      webhookUrl: `${appUrl}/functions/mollieWebhook`,
       metadata: {
         cartSessionId: sessionId,
         promoCode: promoCode || '',
-        customerPhone: customerInfo?.phone || '',
-        shippingCost: String(shippingAmount),
-        // Shipping address stored in metadata for Gelato webhook
+        firstName: customerInfo?.firstName || '',
+        lastName: customerInfo?.lastName || '',
+        email: customerInfo?.email || '',
+        phone: customerInfo?.phone || '',
         shippingLine1: customerInfo?.shippingLine1 || '',
         shippingLine2: customerInfo?.shippingLine2 || '',
         shippingCity: customerInfo?.shippingCity || '',
         shippingPostCode: customerInfo?.shippingPostCode || '',
         shippingCountry: customerInfo?.shippingCountry || 'FR',
-        billingLine1: customerInfo?.sameAsBilling ? customerInfo?.shippingLine1 : customerInfo?.billingLine1 || '',
-        billingCity: customerInfo?.sameAsBilling ? customerInfo?.shippingCity : customerInfo?.billingCity || '',
-        billingPostCode: customerInfo?.sameAsBilling ? customerInfo?.shippingPostCode : customerInfo?.billingPostCode || '',
-        billingCountry: customerInfo?.sameAsBilling ? customerInfo?.shippingCountry : customerInfo?.billingCountry || 'FR',
-        firstName: customerInfo?.firstName || '',
-        lastName: customerInfo?.lastName || '',
+        shippingCost: String(shipping),
       },
-      billing_address_collection: 'auto',
     };
 
-    if (customerEmail) {
-      sessionParams.customer_email = customerEmail;
+    const mollieRes = await fetch('https://api.mollie.com/v2/payments', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${mollieKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(paymentPayload),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const data = await mollieRes.json();
+
+    if (!mollieRes.ok) {
+      console.error('Mollie error:', JSON.stringify(data).substring(0, 400));
+      return Response.json({ error: data?.detail || data?.title || 'Erreur Mollie' }, { status: 502 });
     }
 
-    // Pre-fill shipping if provided
-    if (customerInfo?.shippingCountry) {
-      sessionParams.shipping_address_collection = {
-        allowed_countries: ['FR', 'BE', 'CH', 'LU', 'CA', 'US', 'GB', 'DE', 'ES', 'IT', 'NL', 'PT', 'AU'],
-      };
+    const checkoutUrl = data?._links?.checkout?.href;
+    if (!checkoutUrl) {
+      return Response.json({ error: 'Lien de paiement Mollie introuvable' }, { status: 502 });
     }
 
-    const session = await stripe.checkout.sessions.create(sessionParams);
-
-    return Response.json({ url: session.url, sessionId: session.id });
+    return Response.json({ url: checkoutUrl, paymentId: data.id });
   } catch (error) {
     console.error('Checkout error:', error.message);
     return Response.json({ error: error.message }, { status: 500 });
   }
-});
+}

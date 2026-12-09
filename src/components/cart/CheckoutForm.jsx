@@ -9,7 +9,7 @@ const PROMO_CODES = {
   ZEUHIFIRST: { discount: 0.10, label: '-10% (première commande)' },
 };
 
-export default function CheckoutForm({ totalPrice, onBack, onSubmit, loading, cartItems }) {
+export default function CheckoutForm({ totalPrice, onBack, onSubmit, loading, cartItems, error }) {
   const [form, setForm] = useState({
     firstName: '',
     lastName: '',
@@ -174,6 +174,7 @@ export default function CheckoutForm({ totalPrice, onBack, onSubmit, loading, ca
           <span className="text-xl font-bold text-primary">{totalTTC.toFixed(2).replace('.', ',')} €</span>
         </div>
         <p className="text-xs text-muted-foreground text-center italic">TVA incluse dans le prix des produits</p>
+        {error && <p className="text-xs text-destructive text-center">{error}</p>}
         <Button type="submit" disabled={loading} size="lg" className="w-full font-semibold">
           {loading ? 'Traitement...' : 'Confirmer et payer'}
         </Button>
