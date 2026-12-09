@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import ProductGrid from '@/components/shop/ProductGrid';
 import { ChevronRight } from 'lucide-react';
 import { useLanguage } from '@/lib/LanguageContext';
+import { sanitizeHtml } from '@/lib/sanitizeHtml';
 
 const PAGE_SIZE = 24;
 
@@ -118,7 +119,7 @@ export default function CollectionPage() {
             <summary className="text-sm text-primary cursor-pointer hover:underline">{t.home.whyBuyHere}</summary>
             <div
               className="mt-3 text-sm text-muted-foreground leading-relaxed prose prose-sm max-w-none"
-              dangerouslySetInnerHTML={{ __html: collectionData.descriptionHtml }}
+              dangerouslySetInnerHTML={{ __html: sanitizeHtml(collectionData.descriptionHtml) }}
             />
           </details>
         )}

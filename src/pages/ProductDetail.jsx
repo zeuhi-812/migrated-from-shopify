@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useLanguage } from '@/lib/LanguageContext';
 import { useCart } from '@/lib/CartContext';
+import { sanitizeHtml } from '@/lib/sanitizeHtml';
 
 export default function ProductDetail() {
   const { handle } = useParams();
@@ -202,7 +203,7 @@ export default function ProductDetail() {
               <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground mb-3">{t.product.description}</h2>
               <div
                 className="text-sm text-muted-foreground leading-relaxed prose prose-sm max-w-none"
-                dangerouslySetInnerHTML={{ __html: d.descriptionHtml }}
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(d.descriptionHtml) }}
               />
             </div>
           )}
